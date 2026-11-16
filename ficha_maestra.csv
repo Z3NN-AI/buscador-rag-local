@@ -1,0 +1,40 @@
+especie,parametro,min,max,ideal_min,ideal_max,unidad,fuente,confianza
+Neocaridina davidi,pH,6.5,8.0,7.0,7.5,,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,GH,6,12,6,8,dGH,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,KH,2,8,3,5,dKH,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,temperatura,18,28,20,24,°C,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,TDS,150,300,180,250,ppm,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,nitratos,0,20,0,10,ppm,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,nitritos,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Neocaridina davidi,amoníaco,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",pH,5.8,6.8,6.0,6.5,,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",GH,4,6,4,5,dGH,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",KH,0,1,0,0,dKH,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",temperatura,18,25,20,23,°C,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",TDS,100,200,120,150,ppm,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",nitratos,0,10,0,5,ppm,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",nitritos,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+"Caridina cantonensis (Cristal, Abeja, Taiwán)",amoníaco,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,pH,7.5,8.5,7.8,8.2,,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,GH,3,8,4,6,dGH,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,KH,2,6,3,5,dKH,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,temperatura,26,30,27,29,°C,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,TDS,100,200,140,180,ppm,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,nitratos,0,10,0,5,ppm,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,nitritos,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Caridina de Sulawesi,amoníaco,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),pH,6.0,8.0,6.5,7.5,,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),GH,4,14,6,10,dGH,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),KH,1,10,2,6,dKH,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),temperatura,18,28,22,26,°C,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),TDS,100,400,150,300,ppm,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),nitratos,0,20,0,10,ppm,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),nitritos,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Caridina multidentata (Amano),amoníaco,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),pH,6.5,7.5,6.8,7.2,,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),GH,6,15,6,10,dGH,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),KH,3,10,3,6,dKH,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),temperatura,22,28,24,26,°C,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),nitratos,0,20,0,10,ppm,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),nitritos,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar
+Atyopsis / Atya (filtradoras),amoníaco,0,0,0,0,ppm,consenso acuariofilia (Claude),a verificar

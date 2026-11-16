@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buscador local</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd; --accent:#3a6df0; --chip:#eef1fb; --on:#3a6df0; --onfg:#fff; --src:#f0efe9; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --fg:#ecece8; --muted:#9a9a93; --line:#30302d; --accent:#7c9dff; --chip:#262b3a; --on:#4f74e8; --onfg:#fff; --src:#252522; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { position:sticky; top:0; background:var(--bg); padding:12px 16px 10px; border-bottom:1px solid var(--line); z-index:1; }
+  .wrap { max-width:1200px; margin:0 auto; }
+  .tabs { display:flex; gap:4px; margin-bottom:10px; }
+  .tabs button { font-size:14px; padding:6px 14px; border-radius:8px; border:none; background:transparent; color:var(--muted); cursor:pointer; font-weight:600; }
+  .tabs button.on { background:var(--card); color:var(--fg); box-shadow:0 0 0 1px var(--line); }
+  .tabs a { margin-left:auto; align-self:center; color:var(--accent); font-size:14px; text-decoration:none; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; }
+  input[type=search] { flex:1 1 320px; padding:10px 14px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); }
+  select, .go { padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); font-size:14px; max-width:100%; }
+  .go { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+
+  .controls { display:flex; flex-wrap:wrap; gap:10px 22px; margin-top:10px; align-items:center; }
+  .grp { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .lbl { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-right:2px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; background:var(--card); }
+  .seg button, .tog { font-size:13px; padding:6px 11px; border:none; background:transparent; color:var(--fg); cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--line); }
+  .tog { border:1px solid var(--line); border-radius:99px; background:var(--card); }
+  .seg button.on, .tog.on { background:var(--on); color:var(--onfg); }
+  .tog small { opacity:.75; margin-left:3px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .soon { font-size:10px; opacity:.8; }
+  input[type=range] { width:120px; accent-color:var(--accent); }
+  .val { font-variant-numeric:tabular-nums; font-size:13px; min-width:38px; }
+  .dim { opacity:.35; pointer-events:none; }
+  .hide { display:none !important; }
+
+  #stats { margin-top:8px; color:var(--muted); font-size:13px; }
+  main { max-width:1200px; margin:0 auto; padding:16px; }
+  /* Preguntar: ajustes a la izquierda, chat en el centro, fuentes a la derecha */
+  #left, #right { display:none; }
+  body.ask #layout { display:grid; grid-template-columns:270px minmax(0,1fr) 380px; gap:18px; max-width:1800px; margin:0 auto; padding:16px; }
+  body.ask main { max-width:none; margin:0; padding:0; }
+  body.ask #left, body.ask #right { display:block; position:sticky; top:calc(var(--hh, 110px) + 12px); align-self:start;
+    max-height:calc(100vh - var(--hh, 110px) - 28px); overflow:auto; }
+  body.ask #left .controls { flex-direction:column; align-items:stretch; gap:16px; margin-top:0; }
+  body.ask #left .grp { align-items:flex-start; }
+  body.ask #left .grp .lbl { width:100%; }
+  #right .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  #srcpanel .sgrp { margin-bottom:14px; }
+  #srcpanel .sgrp > .q { font-size:12px; color:var(--muted); margin:0 0 6px; }
+  #srcpanel .src.hl { outline:2px solid var(--accent); }
+  .cite { color:var(--accent); cursor:pointer; text-decoration:underline dotted; }
+  @media (max-width:1050px) { body.ask #layout { grid-template-columns:1fr; } body.ask #left, body.ask #right { position:static; max-height:none; } }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; cursor:pointer; }
+  .card img { width:100%; aspect-ratio:16/10; object-fit:cover; display:block; background:var(--line); }
+  .card.txt { grid-column:span 2; }
+  @media (max-width:520px) { .card.txt { grid-column:span 1; } }
+  .snip { padding:12px 12px 0; font-size:13px; color:var(--fg); display:-webkit-box; -webkit-line-clamp:6; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; }
+  .card.open .snip { -webkit-line-clamp:unset; }
+  .meta { padding:10px 12px; }
+  .name { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .chip { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--chip); color:var(--fg); }
+  .path { color:var(--muted); font-size:12px; margin-top:6px; word-break:break-all; display:none; }
+  .card.open .path { display:block; }
+  .empty { color:var(--muted); text-align:center; padding:40px; }
+
+  .answer { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; white-space:pre-wrap; line-height:1.55; }
+  .answer .info { color:var(--muted); font-size:12px; margin-top:12px; }
+  details.reason { margin-top:10px; color:var(--muted); font-size:13px; }
+  .sources { margin-top:16px; display:flex; flex-direction:column; gap:8px; }
+  .src { background:var(--src); border-radius:10px; padding:10px 12px; font-size:13px; }
+  .src summary { cursor:pointer; font-weight:600; }
+  .src pre { white-space:pre-wrap; font:inherit; margin:8px 0 0; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="tabs">
+    <button type="button" data-tab="buscar">🔎 Buscar</button>
+    <button type="button" data-tab="preguntar">💬 Preguntar</button>
+    <a href="/descargas/kit_portatil.zip">⬇ Kit para el portátil</a>
+  </div>
+
+  <form class="bar" id="f">
+    <input type="search" id="q" autofocus>
+    <select id="model" class="only-ask" title="LLM que responde (lo carga Nativ)"></select>
+    <select id="device" class="only-search"><option value="">Todos los equipos</option></select>
+    <button class="go" id="go">Buscar</button>
+  </form>
+
+  <div class="controls">
+    <div class="grp" id="colls"><span class="lbl">Colecciones</span></div>
+
+    <div class="grp hide" id="cats" title="Sin ninguna marcada = todas las categorías"><span class="lbl">Categoría</span></div>
+
+    <div class="grp only-search" id="kinds">
+      <span class="lbl">Tipo</span>
+      <button type="button" class="tog" data-k="imagen">Fotos</button>
+      <button type="button" class="tog" data-k="video">Vídeos</button>
+      <button type="button" class="tog" data-k="texto">Texto</button>
+      <button type="button" class="tog" data-k="audio" disabled title="Aún no se indexa audio">Audio <span class="soon">pronto</span></button>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">Búsqueda</span>
+      <div class="seg" id="mode">
+        <button type="button" data-v="hybrid">Híbrida</button>
+        <button type="button" data-v="vector">Vectores</button>
+        <button type="button" data-v="bm25">BM25</button>
+      </div>
+    </div>
+
+    <div class="grp only-ask">
+      <span class="lbl">Motor</span>
+      <div class="seg">
+        <button type="button" class="on">RAG</button>
+        <button type="button" disabled title="El grafo llegará después">KAG <span class="soon">pronto</span></button>
+      </div>
+    </div>
+
+    <div class="grp" id="g_sim" title="Descarta lo que se parezca menos que este valor">
+      <span class="lbl">Similitud mín.</span>
+      <input type="range" id="min_sim" min="0.40" max="0.85" step="0.01">
+      <span class="val" id="min_sim_v"></span>
+    </div>
+
+    <div class="grp" id="g_w" title="En la búsqueda híbrida: cuánto pesan los vectores frente a las palabras exactas (BM25)">
+      <span class="lbl">BM25</span>
+      <input type="range" id="w" min="0" max="1" step="0.05">
+      <span class="lbl">Vectores</span>
+      <span class="val" id="w_v"></span>
+    </div>
+
+    <div class="grp only-ask" title="Qué servidor ejecuta el LLM (los embeddings siguen en Nativ)">
+      <span class="lbl">Servidor del LLM</span>
+      <div class="seg" id="motor"><button data-v="nativ">Nativ</button><button data-v="omlx">oMLX</button></div>
+    </div>
+
+    <div class="grp only-ask" title="Razonamiento del modelo antes de responder (si el modelo lo admite)">
+      <span class="lbl">Pensar</span>
+      <div class="seg" id="think"><button data-v="1">Sí</button><button data-v="0">No</button></div>
+    </div>
+
+    <div class="grp only-ask" title="Cómo se eligen las fuentes">
+      <span class="lbl">Método</span>
+      <div class="seg" id="metodo">
+        <button data-v="rag">RAG</button><button data-v="rerank">RAG + reranker</button>
+        <button data-v="kag" title="Grafo: rangos de las píldoras (especie → parámetro → mín/máx). Compara tus números con los rangos y avisa si las píldoras no coinciden. Más RAG + reranker para el texto.">KAG</button><button data-v="cagtop" title="Busca, reordena con el reranker y mete las N mejores en el contexto (con caché en oMLX)">CAG top N</button><button data-v="cag" title="Mete TODAS las unidades de las categorías elegidas como contexto">CAG todo</button>
+      </div>
+    </div>
+
+    <div class="grp only-ask" id="g_cand" title="Cuántos candidatos lee el reranker antes de quedarse con las fuentes">
+      <span class="lbl" id="cand_lbl">Candidatos</span>
+      <input type="range" id="cand" min="5" max="60" step="5" style="width:90px">
+      <span class="val" id="cand_v"></span>
+    </div>
+
+    <div class="grp only-ask" id="g_max" title="CAG: tamaño máximo del contexto (miles de caracteres; ~4 caracteres por token)">
+      <span class="lbl">Máx. contexto</span>
+      <input type="range" id="maxc" min="20" max="600" step="10" style="width:90px">
+      <span class="val" id="maxc_v"></span>
+    </div>
+
+    <div class="grp only-ask" id="g_k" title="Top N: cuántas unidades se le pasan al LLM (en CAG van todas)">
+      <span class="lbl">Fuentes (top)</span>
+      <input type="range" id="k" min="2" max="12" step="1" style="width:90px">
+      <span class="val" id="k_v"></span>
+    </div>
+  </div>
+  <div id="stats"></div>
+</div></header>
+<div id="layout">
+<aside id="left"></aside>
+<main id="res"><div class="empty">Escribe una búsqueda.</div></main>
+<aside id="right"><div class="head"><span class="lbl">Fuentes</span><span class="lbl" id="srccount"></span></div>
+  <div id="srcpanel"><div class="empty" style="font-size:13px">Aquí salen las fuentes de cada respuesta. Clic en un [n] de la respuesta para abrirla.</div></div></aside>
+</div>
+<script>
+// Si se abre este archivo con doble clic (file://), saltar al buscador de verdad del Mac mini.
+if (location.protocol === 'file:') location.replace('http://localhost:8765/');
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ts = t => t == null ? '' : `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+const stem = n => n.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+
+// Estado (se recuerda en este navegador)
+let st = { tab:'buscar', kinds:['imagen','video','texto'], colls:[], cats:[], mode:'hybrid', min_sim:0.60, w:0.5, k:6, model:'', metodo:'cagtop', cand:20, maxc:120, motor:'omlx', think:true };
+try { Object.assign(st, JSON.parse(localStorage.getItem('buscador2') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('buscador2', JSON.stringify(st)); } catch {} };
+let allColls = [];
+
+function placeControls(ask) {
+  const c = $('.controls');
+  document.body.classList.toggle('ask', ask);
+  if (ask && c.parentElement.id !== 'left') $('#left').appendChild(c);
+  if (!ask && c.parentElement.id === 'left') $('#f').after(c);
+  document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px');
+}
+function paint() {
+  const ask = st.tab === 'preguntar';
+  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
+  $$('.only-ask').forEach(e => e.classList.toggle('hide', !ask));
+  placeControls(ask);
+  $$('.only-search').forEach(e => e.classList.toggle('hide', ask));
+  $('#q').placeholder = ask ? 'Pregunta algo… (p. ej. «¿qué rango de pH necesita una Neocaridina?»)'
+                            : 'Describe lo que buscas… (p. ej. «una kata de karate»)';
+  $('#go').textContent = ask ? 'Preguntar' : 'Buscar';
+  $$('#kinds .tog').forEach(b => b.classList.toggle('on', st.kinds.includes(b.dataset.k)));
+  $$('#colls .tog').forEach(b => b.classList.toggle('on', st.colls.includes(b.dataset.c)));
+  // categorías: solo las de las colecciones marcadas
+  let anyCat = false;
+  $$('#cats .tog').forEach(b => {
+    const show = st.colls.includes(b.dataset.coll); anyCat ||= show;
+    b.classList.toggle('hide', !show);
+    b.classList.toggle('on', st.cats.includes(b.dataset.cat));
+  });
+  $('#cats').classList.toggle('hide', !anyCat);
+  $$('#mode button').forEach(b => b.classList.toggle('on', b.dataset.v === st.mode));
+  $('#min_sim').value = st.min_sim; $('#min_sim_v').textContent = (+st.min_sim).toFixed(2);
+  $('#w').value = st.w; $('#w_v').textContent = Math.round(st.w * 100) + '%';
+  $('#k').value = st.k; $('#k_v').textContent = st.k;
+  $$('#metodo button').forEach(b => b.classList.toggle('on', b.dataset.v === st.metodo));
+  $$('#motor button').forEach(b => b.classList.toggle('on', b.dataset.v === st.motor));
+  $$('#think button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === st.think));
+  $('#g_k').classList.toggle('dim', st.metodo === 'cag' || st.metodo === 'cagtop');
+  $('#cand').value = st.cand; $('#cand_v').textContent = st.cand;
+  $('#g_cand').classList.toggle('dim', !['rerank', 'cagtop'].includes(st.metodo));
+  $('#cand_lbl').textContent = st.metodo === 'cagtop' ? 'Top N (CAG)' : 'Candidatos';
+  $('#maxc').value = st.maxc; $('#maxc_v').textContent = st.maxc + 'k (~' + Math.round(st.maxc / 4) + 'k tok)';
+  $('#g_max').classList.toggle('hide', st.metodo !== 'cag' || st.tab !== 'preguntar');
+  $('#g_sim').classList.toggle('dim', st.mode === 'bm25');
+  $('#g_w').classList.toggle('dim', st.mode !== 'hybrid');
+}
+
+$$('.tabs button').forEach(b => b.onclick = () => { st.tab = b.dataset.tab; chat = []; save(); paint();
+  $('#res').innerHTML = '<div class="empty">' + (st.tab === 'preguntar' ? 'Haz una pregunta.' : 'Escribe una búsqueda.') + '</div>'; });
+const toggle = (arr, v) => arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
+$$('#kinds .tog').forEach(b => b.onclick = () => { st.kinds = toggle(st.kinds, b.dataset.k); changed(); });
+$$('#mode button').forEach(b => b.onclick = () => { st.mode = b.dataset.v; changed(); });
+$('#min_sim').oninput = e => { st.min_sim = +e.target.value; paint(); };
+$('#w').oninput = e => { st.w = +e.target.value; paint(); };
+$('#k').oninput = e => { st.k = +e.target.value; paint(); };
+$('#min_sim').onchange = $('#w').onchange = () => changed();
+$('#k').onchange = () => save();
+$$('#metodo button').forEach(b => b.onclick = () => { if (b.disabled) return; st.metodo = b.dataset.v; save(); paint(); });
+$('#cand').oninput = e => { st.cand = +e.target.value; paint(); };
+$('#cand').onchange = () => save();
+$('#maxc').oninput = e => { st.maxc = +e.target.value; paint(); };
+$('#maxc').onchange = () => save();
+$$('#motor button').forEach(b => b.onclick = () => { st.motor = b.dataset.v; save(); paint(); });
+$$('#think button').forEach(b => b.onclick = () => { st.think = b.dataset.v === '1'; save(); paint(); });
+$('#device').onchange = () => run();
+$('#model').onchange = e => { st.model = e.target.value; save(); };
+function changed() { save(); paint(); if (st.tab === 'buscar') run(); }
+
+fetch('/api/stats').then(r => r.json()).then(s => {
+  const devs = [...new Set(s.files.map(f => f[0]))];
+  devs.forEach(d => $('#device').insertAdjacentHTML('beforeend', `<option>${esc(d)}</option>`));
+  allColls = s.collections.map(c => c[0]);
+  if (!st.colls.length) st.colls = [...allColls];
+  st.colls = st.colls.filter(c => allColls.includes(c));
+  s.collections.forEach(([c, nf]) => $('#colls').insertAdjacentHTML('beforeend',
+    `<button type="button" class="tog" data-c="${esc(c)}">${esc(c)}<small>${nf}</small></button>`));
+  $$('#colls .tog').forEach(b => b.onclick = () => { st.colls = toggle(st.colls, b.dataset.c); changed(); });
+  (s.categories || []).forEach(([coll, cat, n]) => $('#cats').insertAdjacentHTML('beforeend',
+    `<button type="button" class="tog" data-coll="${esc(coll)}" data-cat="${esc(cat)}">${esc(cat)}<small>${n}</small></button>`));
+  const known = (s.categories || []).map(c => c[1]);
+  st.cats = st.cats.filter(c => known.includes(c));
+  $$('#cats .tog').forEach(b => b.onclick = () => { st.cats = toggle(st.cats, b.dataset.cat); changed(); });
+  const n = s.files.reduce((a, f) => a + f[2], 0);
+  $('#stats').textContent = `${n} archivos · ${s.units} unidades · ${allColls.length} colecciones · ${devs.length} equipo(s) · embeddings ${s.model}`;
+  paint();
+});
+
+fetch('/api/models').then(r => r.json()).then(m => {
+  if (!st.model || !m.models.includes(st.model)) st.model = m.loaded && m.models.includes(m.loaded) ? m.loaded : m.models[0];
+  $('#model').innerHTML = m.models.map(x => `<option ${x === st.model ? 'selected' : ''}>${esc(x)}</option>`).join('');
+});
+
+paint();
+$('#f').onsubmit = e => { e.preventDefault(); st.tab === 'preguntar' ? askQ() : run(); };
+
+let seq = 0;
+async function run() {
+  const q = $('#q').value.trim(); if (!q) return;
+  if (!st.kinds.length || !st.colls.length) { $('#res').innerHTML = '<div class="empty">Elige al menos un tipo y una colección.</div>'; return; }
+  const my = ++seq;
+  $('#res').innerHTML = '<div class="empty">Buscando…</div>';
+  const p = new URLSearchParams({ q, kinds: st.kinds.join('|'), colls: st.colls.join('|'), cats: st.cats.join('|'),
+                                  device: $('#device').value,
+                                  mode: st.mode, min_sim: st.mode === 'bm25' ? 0 : st.min_sim, w: st.w });
+  const r = await fetch('/api/search?' + p).then(r => r.json()).catch(e => ({ error: e.message }));
+  if (my !== seq) return;
+  if (r.error) { $('#res').innerHTML = `<div class="empty">Error: ${esc(r.error)}</div>`; return; }
+  const hint = st.mode === 'bm25' ? 'BM25 solo busca palabras exactas.' : 'Prueba a bajar la similitud mínima.';
+  $('#res').innerHTML = r.length ? '<div class="grid">' + r.map(x => x.kind === 'texto' ? `
+    <div class="card txt" title="Clic: ver entero y copiar la ruta">
+      <div class="snip">${esc(x.text)}</div>
+      <div class="meta">
+        <div class="name">${esc(x.title || stem(x.name))}</div>
+        <div class="row"><span class="chip">${esc(x.collection)}</span>${x.category ? `<span class="chip">${esc(x.category)}</span>` : ''}<span class="chip">sim ${x.sim.toFixed(2)}</span>
+          ${x.bm25 ? '<span class="chip">palabras</span>' : ''}</div>
+        <div class="path">${esc(x.path)}</div>
+      </div>
+    </div>` : `
+    <div class="card" title="Clic: ver ruta y copiarla">
+      <img loading="lazy" src="${x.thumb}" alt="">
+      <div class="meta">
+        <div class="name">${esc(x.name)}</div>
+        <div class="row">
+          ${x.t != null ? `<span class="chip">▶ ${ts(x.t)}</span>` : ''}
+          <span class="chip">sim ${x.sim.toFixed(2)}</span>
+          ${x.bm25 ? '<span class="chip">nombre</span>' : ''}
+          <span class="chip">${esc(x.device)}</span>
+        </div>
+        <div class="path">${esc(x.path)}</div>
+      </div>
+    </div>`).join('') + '</div>' : `<div class="empty">Sin resultados. ${hint}</div>`;
+  $$('.card').forEach((c, i) => c.onclick = () => {
+    c.classList.toggle('open');
+    navigator.clipboard?.writeText(r[i].path).catch(() => {});
+  });
+}
+
+let chat = [];  // turnos: { q, a, sources }
+function newChat() { chat = []; ++seq; $('#res').innerHTML = '<div class="empty">Conversación nueva. Haz una pregunta.</div>';
+  $('#srcpanel').innerHTML = ''; $('#srccount').textContent = ''; }
+function openSrc(n) {
+  const d = $('#src' + n); if (!d) return;
+  $$('#srcpanel .src.hl').forEach(x => x.classList.remove('hl'));
+  d.open = true; d.classList.add('hl'); d.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+const withCites = t => esc(t).replace(/\[(\d+)\]/g, '<span class="cite" onclick="openSrc($1)">[$1]</span>');
+async function askQ() {
+  const q = $('#q').value.trim(); if (!q) return;
+  if (!st.colls.length) { $('#res').innerHTML = '<div class="empty">Elige al menos una colección.</div>'; return; }
+  const my = ++seq, id = 't' + my;
+  if (!chat.length) { $('#res').innerHTML = ''; $('#srcpanel').innerHTML = ''; }
+  if (!$('#chatbar')) $('#res').insertAdjacentHTML('afterbegin',
+    '<div id="chatbar" class="info" style="margin-bottom:10px"><button id="newchat">＋ Conversación nueva</button> <span id="chatinfo"></span></div>');
+  $('#newchat').onclick = newChat;
+  $('#res').insertAdjacentHTML('beforeend', `
+    <div class="answer" style="opacity:.75;margin-top:14px"><b>Tú:</b> ${esc(q)}</div>
+    <div class="answer"><div id="${id}a">Buscando fuentes…</div>
+      <details class="reason hide" id="${id}rb" open><summary>Razonamiento del modelo</summary><div id="${id}rt" style="white-space:pre-wrap"></div></details>
+      <div class="info" id="${id}i"></div>
+    </div>`);
+  $('#srcpanel').insertAdjacentHTML('beforeend', `<div class="sgrp" id="${id}s"><div class="q">${chat.length + 1}. ${esc(q)}</div></div>`);
+  $('#q').value = '';
+  $('#' + id + 'a').closest('.answer').previousElementSibling.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const A = $('#' + id + 'a'), RB = $('#' + id + 'rb'), RT = $('#' + id + 'rt'), I = $('#' + id + 'i');
+  let raw = '', rsn = '', srcs = [], already = 0;
+  const split = () => {
+    let th = '', txt = raw;
+    const m = txt.match(/<think>([\s\S]*?)(<\/think>|$)/);
+    if (m) { th = m[1]; txt = txt.replace(m[0], ''); }
+    else if (txt.includes('</think>')) { [th, txt] = txt.split('</think>'); }
+    return [th, txt.trim()];
+  };
+  const clean = () => split()[1];
+  const show = () => {
+    const [th, txt] = split(), all = (rsn + th).trim();
+    RB.classList.toggle('hide', !all); RT.textContent = all;
+    if (all && txt) RB.open = false;
+    if (txt) A.innerHTML = withCites(txt); else A.textContent = all ? 'Razonando…' : `Generando con ${st.model}…`;
+  };
+  const history = chat.map(t => ({ q: t.q, a: t.a, sources: t.sources }));
+  let res;
+  try {
+    res = await fetch('/api/ask_stream', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ q, history, model: st.model, colls: st.colls, cats: st.cats, k: st.k, min_sim: st.min_sim, mode: st.mode, w: st.w, rerank: st.metodo !== 'rag', cand: st.cand, metodo: ['cag', 'cagtop', 'kag'].includes(st.metodo) ? st.metodo : 'rag', max_chars: st.maxc * 1000, motor: st.motor, think: st.think }) });
+  } catch (e) { A.textContent = 'Error: ' + e.message; return; }
+  const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+  while (true) {
+    const { value, done } = await rd.read(); if (done) break;
+    if (my !== seq) { rd.cancel(); return; }
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === 'graph') {
+        const f = ev.facts || [], fm = v => v == null ? '—' : v;
+        const tag = { maestra: ' <span class="chip">ficha maestra</span>', riesgo: ' <span class="chip">riesgo</span>', cambio: ' <span class="chip">variación/dosis</span>', rango: '' };
+        $('#' + id + 's').insertAdjacentHTML('beforeend', f.length ? `
+          <details class="src" open><summary>🕸 Grafo: ${f.length} hechos</summary><div style="font-size:13px;margin-top:6px">${f.map((x, i) => `
+            <div style="margin:6px 0"><b>[G${i + 1}]</b> ${esc(x.especie)} · <b>${esc(x.parametro)}</b>${tag[x.tipo] || ''}: ${fm(x.vmin)}–${fm(x.vmax)} ${esc(x.unidad || '')}
+              ${x.nota ? `<span style="color:var(--muted)">(${esc(x.nota)})</span>` : ''}
+              ${x.veredicto ? `<div style="font-weight:600;color:${/^FUERA|^RIESGO/.test(x.veredicto) ? '#d14' : '#2a8a4a'}">→ ${esc(x.veredicto)}</div>` : ''}
+              ${x.aviso ? `<div style="color:#b7791f">⚠ ${esc(x.aviso)}</div>` : ''}
+              ${x.ambiguo ? `<div style="color:#b7791f">⚠ la píldora no dice qué Caridina</div>` : ''}
+              <div style="color:var(--muted);font-size:12px">${esc(x.fuente)}</div></div>`).join('')}</div></details>`
+          : '<div class="q">🕸 Grafo: la pregunta no menciona parámetros ni especies conocidas.</div>');
+      } else if (ev.type === 'sources') {
+        srcs = ev.sources; already = ev.already || 0;
+        $('#' + id + 's').insertAdjacentHTML('beforeend', (srcs.length ? '' : '<div class="q">Sin fuentes nuevas: usa las ya leídas.</div>') + srcs.map(s => `
+          <details class="src" id="src${s.n}"><summary>[${s.n}] ${esc(s.title || stem(s.name))} <span class="chip">${esc(s.collection)}</span>${s.category ? ` <span class="chip">${esc(s.category)}</span>` : ''} <span class="chip">sim ${s.sim.toFixed(2)}</span>${s.rerank != null ? ` <span class="chip">rerank ${s.rerank.toFixed(2)}</span>` : ''}</summary>
+            <pre>${esc(s.text)}</pre></details>`).join(''));
+        I.textContent = `${srcs.length} fuentes nuevas${already ? ` · ${already} ya leídas` : ''} · ${ev.secs} s · generando…`;
+        show();
+      } else if (ev.type === 'r') { rsn += ev.t; show(); }
+      else if (ev.type === 'c') { raw += ev.t; show(); }
+      else if (ev.type === 'error') { A.textContent = 'Error: ' + ev.t; }
+      else if (ev.type === 'done') {
+        I.textContent = `${ev.model || ''} · ${ev.secs} s · ${srcs.length} fuentes nuevas${already ? ` · ${already} ya leídas` : ''}`;
+      }
+    }
+  }
+  if (my === seq) {
+    chat.push({ q, a: clean(), sources: srcs.map(s => ({ name: s.name, part: s.part, title: s.title, collection: s.collection, text: s.text })) });
+    const nf = chat.reduce((x, t) => x + t.sources.length, 0);
+    $('#chatinfo').textContent = `${chat.length} preguntas · ${nf} fuentes en el contexto`;
+    $('#srccount').textContent = nf + ' en contexto';
+  }
+}
+</script>
+</body>
+</html>
