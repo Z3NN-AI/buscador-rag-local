@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grafo de conceptos</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd; --accent:#3a6df0;
+          --c1:#3a6df0; --c2:#d9822b; --c3:#2f9e6e; --edge:rgba(60,60,55,.18); --src:#f0efe9; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --fg:#ecece8; --muted:#9a9a93; --line:#30302d; --accent:#7c9dff;
+            --c1:#7c9dff; --c2:#f0a35e; --c3:#5cc79a; --edge:rgba(220,220,210,.16); --src:#252522; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         display:grid; grid-template-columns:minmax(0,1fr) 420px; height:100vh; overflow:hidden; }
+  @media (max-width:900px) { body { grid-template-columns:1fr; grid-template-rows:60vh auto; height:auto; overflow:auto; } }
+  #wrap { position:relative; min-height:0; }
+  canvas { width:100%; height:100%; display:block; cursor:grab; }
+  canvas.drag { cursor:grabbing; }
+  .top { position:absolute; top:12px; left:12px; right:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; pointer-events:none; }
+  .top > * { pointer-events:auto; }
+  .top a { color:var(--accent); text-decoration:none; font-weight:600; }
+  input { padding:7px 12px; border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--fg); font-size:14px; }
+  .leg { font-size:12px; color:var(--muted); display:flex; gap:12px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  aside { border-left:1px solid var(--line); background:var(--card); overflow:auto; padding:18px 20px; }
+  h2 { margin:0 0 4px; font-size:20px; }
+  h3 { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:18px 0 6px; }
+  .muted { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td { padding:3px 0; vertical-align:top; } td.n { text-align:right; color:var(--muted); width:46px; font-variant-numeric:tabular-nums; }
+  .chip { display:inline-block; font-size:12px; padding:2px 9px; border-radius:99px; border:1px solid var(--line); margin:0 4px 5px 0; cursor:pointer; }
+  .chip:hover { border-color:var(--accent); }
+  details { background:var(--src); border-radius:10px; padding:8px 11px; margin-bottom:7px; font-size:13px; }
+  summary { cursor:pointer; font-weight:600; }
+  details pre { white-space:pre-wrap; font:inherit; margin:8px 0 0; }
+  mark { background:rgba(255,200,0,.35); color:inherit; border-radius:3px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <div class="top">
+    <a href="/">← Buscador</a>
+    <input id="find" placeholder="Buscar concepto…" list="names">
+    <datalist id="names"></datalist>
+    <span class="leg"><span><span class="dot" style="background:var(--c1)"></span>concepto</span>
+      <span><span class="dot" style="background:var(--c2)"></span>persona</span>
+      <span><span class="dot" style="background:var(--c3)"></span>empresa</span></span>
+  </div>
+</div>
+<aside id="side"><h2>Grafo · Finanzas</h2>
+  <p class="muted">Cada punto es un concepto o autor; su tamaño, en cuántos trozos aparece. Una línea une dos que salen
+  juntos a menudo en el mismo trozo. Arrastra para moverte, rueda o pellizca para zoom, clic en un punto para su ficha.</p>
+  <p class="muted">Construido por reglas (sin LLM) con <code>entidades.py</code>.</p>
+</aside>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let N = [], E = [], byId = {}, sel = null, hover = null;
+let view = { x: 0, y: 0, k: 1 }, W = 0, H = 0, alpha = 1;
+
+function resize() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', () => { resize(); draw(); });
+
+fetch('/api/grafo?coll=Finanzas').then(r => r.json()).then(g => {
+  const max = Math.max(...g.nodes.map(n => n.trozos));
+  N = g.nodes.map((n, i) => ({ ...n, r: 5 + 22 * Math.sqrt(n.trozos / max),
+    x: Math.cos(i * 2.4) * (60 + i * 7), y: Math.sin(i * 2.4) * (60 + i * 7), vx: 0, vy: 0 }));
+  N.forEach(n => byId[n.id] = n);
+  E = g.edges.map(e => ({ ...e, s: byId[e.a], t: byId[e.b] })).filter(e => e.s && e.t);
+  $('#names').innerHTML = N.map(n => `<option value="${esc(n.nombre)}">`).join('');
+  resize(); loop();
+});
+
+function tick() {  // fuerzas sencillas: repulsión entre todos, muelles en las aristas, gravedad al centro
+  for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+    const a = N[i], b = N[j]; let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy || 1;
+    const min = a.r + b.r + 30, f = 2600 / d2 + (d2 < min * min ? 0.5 : 0), d = Math.sqrt(d2);
+    dx /= d; dy /= d; a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+  }
+  for (const e of E) {
+    const dx = e.t.x - e.s.x, dy = e.t.y - e.s.y, d = Math.hypot(dx, dy) || 1;
+    const f = (d - (90 + e.s.r + e.t.r)) * 0.02 * (0.4 + e.w * 3);
+    e.s.vx += dx / d * f; e.s.vy += dy / d * f; e.t.vx -= dx / d * f; e.t.vy -= dy / d * f;
+  }
+  for (const n of N) {
+    n.vx -= n.x * 0.004; n.vy -= n.y * 0.004;
+    if (n === drag) continue;
+    n.x += n.vx * alpha; n.y += n.vy * alpha; n.vx *= 0.6; n.vy *= 0.6;
+  }
+  alpha = Math.max(0.02, alpha * 0.992);
+}
+
+function neigh(n) { const s = new Set(); E.forEach(e => { if (e.s === n) s.add(e.t); if (e.t === n) s.add(e.s); }); return s; }
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save(); ctx.translate(W / 2 + view.x, H / 2 + view.y); ctx.scale(view.k, view.k);
+  const focus = sel || hover, nb = focus ? neigh(focus) : null;
+  for (const e of E) {
+    const on = focus && (e.s === focus || e.t === focus);
+    ctx.strokeStyle = on ? css('--accent') : css('--edge'); ctx.globalAlpha = focus && !on ? 0.35 : 1;
+    ctx.lineWidth = (on ? 1.5 : 1) * (0.6 + e.w * 6) / view.k;
+    ctx.beginPath(); ctx.moveTo(e.s.x, e.s.y); ctx.lineTo(e.t.x, e.t.y); ctx.stroke();
+  }
+  const col = { concepto: css('--c1'), persona: css('--c2'), empresa: css('--c3') };
+  ctx.font = `${12 / view.k}px -apple-system, sans-serif`; ctx.textAlign = 'center';
+  for (const n of N) {
+    const dim = focus && n !== focus && !nb.has(n);
+    ctx.globalAlpha = dim ? 0.25 : 1;
+    ctx.fillStyle = col[n.tipo] || col.concepto;
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, 7); ctx.fill();
+    if (n === sel) { ctx.strokeStyle = css('--fg'); ctx.lineWidth = 2.5 / view.k; ctx.stroke(); }
+    ctx.fillStyle = css('--fg');
+    ctx.fillText(n.nombre, n.x, n.y + n.r + 13 / view.k);
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+function loop() { tick(); draw(); requestAnimationFrame(loop); }
+
+// interacción: arrastrar fondo = mover, arrastrar nodo = colocar, rueda = zoom, clic = ficha
+const world = (cx, cy) => { const r = cv.getBoundingClientRect();
+  return [(cx - r.left - W / 2 - view.x) / view.k, (cy - r.top - H / 2 - view.y) / view.k]; };
+const hit = (cx, cy) => { const [x, y] = world(cx, cy);
+  return N.find(n => Math.hypot(n.x - x, n.y - y) < n.r + 4); };
+let drag = null, pan = null, moved = false;
+cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); moved = false; cv.classList.add('drag');
+  drag = hit(e.clientX, e.clientY); if (!drag) pan = [e.clientX - view.x, e.clientY - view.y]; };
+cv.onpointermove = e => {
+  if (drag) { [drag.x, drag.y] = world(e.clientX, e.clientY); drag.vx = drag.vy = 0; moved = true; alpha = Math.max(alpha, 0.3); }
+  else if (pan) { view.x = e.clientX - pan[0]; view.y = e.clientY - pan[1]; moved = true; }
+  else { const h = hit(e.clientX, e.clientY); if (h !== hover) hover = h; cv.style.cursor = h ? 'pointer' : 'grab'; }
+};
+cv.onpointerup = e => { cv.classList.remove('drag');
+  if (!moved) { const n = hit(e.clientX, e.clientY); if (n) open(n.nombre); }
+  drag = pan = null; };
+cv.onwheel = e => { e.preventDefault();
+  const k = Math.min(4, Math.max(0.25, view.k * Math.exp(-e.deltaY * 0.0015)));
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left - W / 2, my = e.clientY - r.top - H / 2;
+  view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; };
+
+$('#find').onchange = e => { const n = N.find(n => n.nombre.toLowerCase() === e.target.value.toLowerCase()); if (n) open(n.nombre); };
+
+async function open(nombre) {
+  sel = N.find(n => n.nombre === nombre) || null;
+  if (sel) { view.x = -sel.x * view.k; view.y = -sel.y * view.k; }
+  $('#side').innerHTML = `<h2>${esc(nombre)}</h2><p class="muted">Cargando…</p>`;
+  const f = await fetch('/api/entidad?coll=Finanzas&nombre=' + encodeURIComponent(nombre)).then(r => r.json());
+  if (f.error) { $('#side').innerHTML = `<h2>${esc(nombre)}</h2><p class="muted">${esc(f.error)}</p>`; return; }
+  const words = (sel ? [sel.nombre] : []).concat(nombre.split(' ').filter(w => w.length > 3));
+  const hl = t => { let s = esc(t); for (const w of words) s = s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`); return s; };
+  $('#side').innerHTML = `<h2>${esc(f.nombre)}</h2>
+    <div class="muted">${esc(f.tipo)} · ${f.libros.reduce((a, l) => a + l.trozos, 0)} trozos en ${f.libros.length} libros</div>
+    <h3>Libros que lo tratan</h3>
+    <table>${f.libros.map(l => `<tr><td>${esc(l.titulo)}</td><td class="n">${l.trozos}</td></tr>`).join('')}</table>
+    <h3>Aparece junto a</h3>
+    <div>${f.relacionadas.map(r => `<span class="chip" data-n="${esc(r.nombre)}">${esc(r.nombre)} · ${r.co}</span>`).join('')}</div>
+    <h3>Trozos donde más se menciona</h3>
+    ${f.trozos.map(t => { const m = t.text.match(/^\[([^\]]*)\]/), title = m ? m[1] : t.name;
+      return `<details><summary>${esc(title)} <span class="muted">×${t.n}</span></summary><pre>${hl(t.text.replace(/^\[[^\]]*\]\s*/, ''))}…</pre></details>`; }).join('')}`;
+  document.querySelectorAll('#side .chip').forEach(c => c.onclick = () => open(c.dataset.n));
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biblioteca · alambique</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd; --accent:#3a6df0; --ok:#2f9e6e; --warn:#c77a12; --src:#f0efe9; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --fg:#ecece8; --muted:#9a9a93; --line:#30302d; --accent:#7c9dff; --ok:#5cc79a; --warn:#f0a35e; --src:#252522; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header a { color:var(--accent); text-decoration:none; font-weight:600; }
+  h1 { font-size:18px; margin:0; }
+  .wrap { display:grid; grid-template-columns:minmax(380px, 520px) minmax(0,1fr); gap:20px; padding:16px 20px; }
+  @media (max-width:950px) { .wrap { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .book { display:grid; grid-template-columns:22px 1fr auto; gap:8px; align-items:start; padding:8px 4px; border-bottom:1px solid var(--line); }
+  .book:last-child { border-bottom:none; }
+  .book .t { font-weight:600; font-size:14px; cursor:pointer; }
+  .book .t:hover { color:var(--accent); }
+  .muted { color:var(--muted); font-size:12px; }
+  .st { font-size:12px; white-space:nowrap; }
+  .done { color:var(--ok); } .part { color:var(--warn); }
+  .ctl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+  select, button { padding:8px 12px; border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--fg); font-size:14px; }
+  button.go { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.stop { color:var(--warn); cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  pre.log { background:var(--src); border-radius:10px; padding:10px 12px; font-size:12px; max-height:220px; overflow:auto; white-space:pre-wrap; margin:8px 0 0; }
+  #ficha h2 { font-size:17px; margin:22px 0 6px; } #ficha h3 { font-size:15px; margin:14px 0 4px; } #ficha h4 { font-size:14px; margin:12px 0 4px; }
+  #ficha h1 { font-size:22px; margin:0 0 4px; }
+  #ficha ul, #ficha ol { padding-left:22px; margin:6px 0; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); }
+  details { background:var(--src); border-radius:10px; padding:8px 12px; margin:6px 0; }
+  summary { cursor:pointer; font-weight:600; font-size:14px; }
+</style>
+</head>
+<body>
+<header><a href="/">← Buscador</a><a href="/diccionario">📖 Diccionario</a><h1>📚 Biblioteca · alambique</h1>
+  <span class="muted">Elige libros y modelo, pulsa «Destilar» y déjalo trabajando. Puedes cerrar la página.</span></header>
+<div class="wrap">
+  <div>
+    <div class="card">
+      <div class="ctl">
+        <select id="modelo"></select>
+        <button class="go" id="go">Destilar seleccionados</button>
+        <button class="stop" id="stop">Parar</button>
+      </div>
+      <div class="muted" id="estado"></div>
+      <pre class="log" id="log" hidden></pre>
+    </div>
+    <div class="card" style="margin-top:14px" id="libros"></div>
+  </div>
+  <div class="card" id="ficha"><p class="muted">Pulsa en el título de un libro destilado para ver su ficha.</p></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let sel = new Set(), first = true;
+
+function md(t) {  // Markdown mínimo: títulos, listas, negrita, párrafos; marca ✓ / ⚠ de las citas
+  const out = []; let list = null;
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>')
+    .replace(/✓/g, '<span class="ok">✓</span>').replace(/⚠ cita no encontrada/g, '<span class="warn">⚠ cita no encontrada</span>');
+  for (const line of String(t || '').split('\n')) {
+    const h = line.match(/^(#{1,4})\s+(.*)/), li = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/);
+    if (!li && list) { out.push(`</${list}>`); list = null; }
+    if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
+    else if (li) { const k = li[1] ? 'ol' : 'ul'; if (list !== k) { if (list) out.push(`</${list}>`); out.push(`<${k}>`); list = k; } out.push(`<li>${inline(li[2])}</li>`); }
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push(`</${list}>`);
+  return out.join('');
+}
+
+async function load() {
+  const b = await fetch('/api/biblioteca').then(r => r.json());
+  if (first) {
+    $('#modelo').innerHTML = b.modelos.map(m => `<option ${m === b.por_defecto ? 'selected' : ''}>${esc(m)}</option>`).join('');
+    first = false;
+  }
+  $('#go').disabled = b.trabajando; $('#stop').hidden = !b.trabajando;
+  const running = new Set(b.trabajando ? b.job.ids : []);
+  $('#estado').textContent = b.trabajando ? `Trabajando desde las ${b.job.inicio} con ${b.job.modelo} (${b.job.ids.length} libro/s)…`
+                                          : (b.log ? 'Último trabajo terminado.' : 'Nada en marcha.');
+  $('#log').hidden = !b.log; $('#log').textContent = b.log.split('\n').slice(-25).join('\n');
+  $('#log').scrollTop = 1e9;
+  $('#libros').innerHTML = b.libros.map(l => {
+    const st = l.hecho ? `<span class="st done">✔ destilado · citas ${l.citas_ok}✓ ${l.citas_mal}⚠</span>`
+             : running.has(l.id) ? `<span class="st part">⏳ ${l.caps_hechos}/${l.bloques}</span>`
+             : l.caps_hechos ? `<span class="st part">a medias ${l.caps_hechos}/${l.bloques}</span>` : `<span class="st muted">${l.bloques} bloques</span>`;
+    return `<div class="book"><input type="checkbox" data-id="${l.id}" ${sel.has(l.id) ? 'checked' : ''}>
+      <div><div class="t" data-id="${l.id}">${esc(l.titulo)}</div><div class="muted">${esc(l.autor || '?')} · ${esc(l.formato)} · ${l.trozos} trozos</div></div>${st}</div>`;
+  }).join('');
+  document.querySelectorAll('#libros input').forEach(c => c.onchange = () => { const id = +c.dataset.id; c.checked ? sel.add(id) : sel.delete(id); });
+  document.querySelectorAll('#libros .t').forEach(t => t.onclick = () => ficha(+t.dataset.id));
+  setTimeout(load, b.trabajando ? 5000 : 30000);
+}
+
+async function ficha(id) {
+  const f = await fetch('/api/destilado?id=' + id).then(r => r.json());
+  if (!f.ficha && !f.capitulos.length) { $('#ficha').innerHTML = `<h1>${esc(f.titulo)}</h1><p class="muted">Aún no está destilado.</p>`; return; }
+  const rel = f.capitulos.map(c => +((c.texto.match(/### Relleno\s*\n\s*(\d+)/) || [])[1])).filter(x => !isNaN(x));
+  $('#ficha').innerHTML = `<h1>${esc(f.titulo)}</h1>
+    <div class="muted">${esc(f.autor || '')}${f.modelo ? ' · ' + esc(f.modelo) : ''}${f.fecha ? ' · ' + esc(f.fecha) : ''}
+      ${f.citas_ok != null ? ` · citas comprobadas: <span class="ok">${f.citas_ok}✓</span> <span class="warn">${f.citas_mal}⚠</span>` : ''}
+      ${rel.length ? ` · relleno medio: ${Math.round(rel.reduce((a, b) => a + b, 0) / rel.length)} %` : ''}</div>
+    ${f.ficha ? md(f.ficha) : '<p class="muted">Ficha del libro pendiente (faltan capítulos).</p>'}
+    <h2>Notas por capítulo</h2>
+    ${f.capitulos.map(c => `<details><summary>${esc(c.capitulo)} <span class="muted">${c.ok}✓ ${c.mal}⚠</span></summary>${md(c.texto)}</details>`).join('')}`;
+}
+
+$('#go').onclick = async () => {
+  const r = await fetch('/api/destilar', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ids: [...sel], modelo: $('#modelo').value }) }).then(r => r.json());
+  if (!r.ok) $('#estado').textContent = r.error; else { sel.clear(); load(); }
+};
+$('#stop').onclick = async () => { await fetch('/api/destilar_parar', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }); load(); };
+load();
+</script>
+</body>
+</html>

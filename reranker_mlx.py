@@ -12,6 +12,7 @@ apply a sigmoid for a 0..1 relevance.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -140,7 +141,8 @@ def load(path: str | Path):
     model.load_weights(list(weights.items()))
     model.eval()
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
-    tokenizer.enable_truncation(512)
+    # bge-reranker-v2-m3 admite 8192; con 512 se cortaba el 73 % de las píldoras (el dato quedaba fuera)
+    tokenizer.enable_truncation(int(os.environ.get("RERANK_MAX_TOKENS", "2048")))
     return model, tokenizer
 
 

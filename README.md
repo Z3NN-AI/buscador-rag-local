@@ -35,6 +35,7 @@ Explicaciones: [RAG para dummies](docs/RAG_para_dummies.md) · [CAG y caché K/V
 | `NATIV_URL` | `http://127.0.0.1:8080` |
 | `OMLX_URL` | `http://127.0.0.1:8000` |
 | `PORT` | `8765` |
+| `DESTILADO_DIR` | `~/finanzas_destilado` (salida de `destilar.py`) |
 
 ## Uso
 
@@ -54,6 +55,10 @@ Las tablas `| especie | parámetro | mín | máx | unidad | nota |` alimentan el
 `ficha_maestra.csv` actúa como referencia principal (valores de consenso, **a verificar**).
 `migrar_pildoras.py` convierte píldoras antiguas al formato nuevo con un LLM local (el texto se copia, nunca se
 reescribe; los números del LLM se comprueban contra el original).
+
+## Siri
+
+Con [SIri-RAG](https://github.com/Z3NN-AI/SIri-RAG) puedes preguntarle a Siri por lo que tienes indexado (app **archivoSiri**) y chatear desde una app de Mac con los mismos controles que esta web, incluido el esfuerzo de razonamiento (`effort` en `/api/ask_stream`, que llega al modelo como `reasoning_effort`).
 
 ## Arranque automático (macOS)
 

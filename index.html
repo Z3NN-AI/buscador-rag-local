@@ -53,6 +53,11 @@
   #srcpanel .sgrp { margin-bottom:14px; }
   #srcpanel .sgrp > .q { font-size:12px; color:var(--muted); margin:0 0 6px; }
   #srcpanel .src.hl { outline:2px solid var(--accent); }
+  #askbar { display:none; }
+  body.ask #askbar { display:block; position:sticky; bottom:0; padding:12px 0 16px; margin-top:14px;
+    background:linear-gradient(to bottom, transparent, var(--bg) 14px); }
+  body.ask #askbar .bar { background:var(--bg); }
+  body.ask #res { min-height:40vh; }
   .cite { color:var(--accent); cursor:pointer; text-decoration:underline dotted; }
   @media (max-width:1050px) { body.ask #layout { grid-template-columns:1fr; } body.ask #left, body.ask #right { position:static; max-height:none; } }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px; }
@@ -84,7 +89,10 @@
   <div class="tabs">
     <button type="button" data-tab="buscar">🔎 Buscar</button>
     <button type="button" data-tab="preguntar">💬 Preguntar</button>
-    <a href="/descargas/kit_portatil.zip">⬇ Kit para el portátil</a>
+    <a href="/biblioteca" style="margin-left:auto">📚 Biblioteca</a>
+    <a href="/grafo" style="margin-left:14px">🕸 Grafo</a>
+    <a href="/diccionario" style="margin-left:14px">📖 Diccionario</a>
+    <a href="/descargas/kit_portatil.zip" style="margin-left:14px">⬇ Kit para el portátil</a>
   </div>
 
   <form class="bar" id="f">
@@ -116,13 +124,6 @@
       </div>
     </div>
 
-    <div class="grp only-ask">
-      <span class="lbl">Motor</span>
-      <div class="seg">
-        <button type="button" class="on">RAG</button>
-        <button type="button" disabled title="El grafo llegará después">KAG <span class="soon">pronto</span></button>
-      </div>
-    </div>
 
     <div class="grp" id="g_sim" title="Descarta lo que se parezca menos que este valor">
       <span class="lbl">Similitud mín.</span>
@@ -151,7 +152,7 @@
       <span class="lbl">Método</span>
       <div class="seg" id="metodo">
         <button data-v="rag">RAG</button><button data-v="rerank">RAG + reranker</button>
-        <button data-v="kag" title="Grafo: rangos de las píldoras (especie → parámetro → mín/máx). Compara tus números con los rangos y avisa si las píldoras no coinciden. Más RAG + reranker para el texto.">KAG</button><button data-v="cagtop" title="Busca, reordena con el reranker y mete las N mejores en el contexto (con caché en oMLX)">CAG top N</button><button data-v="cag" title="Mete TODAS las unidades de las categorías elegidas como contexto">CAG todo</button>
+        <button data-v="kag" title="Grafo: rangos de las píldoras (especie → parámetro → mín/máx). Compara tus números con los rangos y avisa si las píldoras no coinciden. Más RAG (híbrido, sin reranker) para el texto.">KAG</button><button data-v="cagtop" title="Busca (híbrido, sin reranker) y mete las N mejores en el contexto (con caché en oMLX)">CAG top N</button><button data-v="cag" title="Mete TODAS las unidades de las categorías elegidas como contexto">CAG todo</button>
       </div>
     </div>
 
@@ -167,6 +168,12 @@
       <span class="val" id="maxc_v"></span>
     </div>
 
+    <div class="grp" id="g_pf" title="Máximo de trozos de un mismo libro/archivo en los resultados (para que un libro no lo ocupe todo). Si no hay más variedad, se rellena.">
+      <span class="lbl">Por libro (máx.)</span>
+      <input type="range" id="pf" min="1" max="12" step="1" style="width:90px">
+      <span class="val" id="pf_v"></span>
+    </div>
+
     <div class="grp only-ask" id="g_k" title="Top N: cuántas unidades se le pasan al LLM (en CAG van todas)">
       <span class="lbl">Fuentes (top)</span>
       <input type="range" id="k" min="2" max="12" step="1" style="width:90px">
@@ -177,7 +184,7 @@
 </div></header>
 <div id="layout">
 <aside id="left"></aside>
-<main id="res"><div class="empty">Escribe una búsqueda.</div></main>
+<div id="center"><main id="res"><div class="empty">Escribe una búsqueda.</div></main><div id="askbar"></div></div>
 <aside id="right"><div class="head"><span class="lbl">Fuentes</span><span class="lbl" id="srccount"></span></div>
   <div id="srcpanel"><div class="empty" style="font-size:13px">Aquí salen las fuentes de cada respuesta. Clic en un [n] de la respuesta para abrirla.</div></div></aside>
 </div>
@@ -190,14 +197,16 @@ const ts = t => t == null ? '' : `${Math.floor(t/60)}:${String(Math.floor(t%60))
 const stem = n => n.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
 
 // Estado (se recuerda en este navegador)
-let st = { tab:'buscar', kinds:['imagen','video','texto'], colls:[], cats:[], mode:'hybrid', min_sim:0.60, w:0.5, k:6, model:'', metodo:'cagtop', cand:20, maxc:120, motor:'omlx', think:true };
+let st = { tab:'buscar', kinds:['imagen','video','texto'], colls:[], cats:[], mode:'hybrid', min_sim:0.60, w:0.5, k:6, model:'', metodo:'cagtop', cand:20, maxc:120, motor:'omlx', think:true, pf:3 };
 try { Object.assign(st, JSON.parse(localStorage.getItem('buscador2') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('buscador2', JSON.stringify(st)); } catch {} };
 let allColls = [];
 
 function placeControls(ask) {
-  const c = $('.controls');
+  const c = $('.controls'), f = $('#f');
   document.body.classList.toggle('ask', ask);
+  if (ask && f.parentElement.id !== 'askbar') $('#askbar').appendChild(f);   // pregunta abajo, como un chat
+  if (!ask && f.parentElement.id === 'askbar') $('.tabs').after(f);
   if (ask && c.parentElement.id !== 'left') $('#left').appendChild(c);
   if (!ask && c.parentElement.id === 'left') $('#f').after(c);
   document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px');
@@ -225,6 +234,7 @@ function paint() {
   $('#min_sim').value = st.min_sim; $('#min_sim_v').textContent = (+st.min_sim).toFixed(2);
   $('#w').value = st.w; $('#w_v').textContent = Math.round(st.w * 100) + '%';
   $('#k').value = st.k; $('#k_v').textContent = st.k;
+  $('#pf').value = st.pf; $('#pf_v').textContent = st.pf;
   $$('#metodo button').forEach(b => b.classList.toggle('on', b.dataset.v === st.metodo));
   $$('#motor button').forEach(b => b.classList.toggle('on', b.dataset.v === st.motor));
   $$('#think button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === st.think));
@@ -248,6 +258,8 @@ $('#w').oninput = e => { st.w = +e.target.value; paint(); };
 $('#k').oninput = e => { st.k = +e.target.value; paint(); };
 $('#min_sim').onchange = $('#w').onchange = () => changed();
 $('#k').onchange = () => save();
+$('#pf').oninput = e => { st.pf = +e.target.value; paint(); };
+$('#pf').onchange = () => changed();
 $$('#metodo button').forEach(b => b.onclick = () => { if (b.disabled) return; st.metodo = b.dataset.v; save(); paint(); });
 $('#cand').oninput = e => { st.cand = +e.target.value; paint(); };
 $('#cand').onchange = () => save();
@@ -294,7 +306,7 @@ async function run() {
   $('#res').innerHTML = '<div class="empty">Buscando…</div>';
   const p = new URLSearchParams({ q, kinds: st.kinds.join('|'), colls: st.colls.join('|'), cats: st.cats.join('|'),
                                   device: $('#device').value,
-                                  mode: st.mode, min_sim: st.mode === 'bm25' ? 0 : st.min_sim, w: st.w });
+                                  mode: st.mode, min_sim: st.mode === 'bm25' ? 0 : st.min_sim, w: st.w, per_file: st.pf });
   const r = await fetch('/api/search?' + p).then(r => r.json()).catch(e => ({ error: e.message }));
   if (my !== seq) return;
   if (r.error) { $('#res').innerHTML = `<div class="empty">Error: ${esc(r.error)}</div>`; return; }
@@ -374,7 +386,7 @@ async function askQ() {
   let res;
   try {
     res = await fetch('/api/ask_stream', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ q, history, model: st.model, colls: st.colls, cats: st.cats, k: st.k, min_sim: st.min_sim, mode: st.mode, w: st.w, rerank: st.metodo !== 'rag', cand: st.cand, metodo: ['cag', 'cagtop', 'kag'].includes(st.metodo) ? st.metodo : 'rag', max_chars: st.maxc * 1000, motor: st.motor, think: st.think }) });
+      body: JSON.stringify({ q, history, model: st.model, colls: st.colls, cats: st.cats, k: st.k, min_sim: st.min_sim, mode: st.mode, w: st.w, rerank: st.metodo === 'rerank', cand: st.cand, metodo: ['cag', 'cagtop', 'kag'].includes(st.metodo) ? st.metodo : 'rag', max_chars: st.maxc * 1000, motor: st.motor, think: st.think, per_file: st.pf }) });
   } catch (e) { A.textContent = 'Error: ' + e.message; return; }
   const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
   while (true) {

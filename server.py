@@ -8,14 +8,14 @@
 Embeddings y LLM los sirve Nativ. Los archivos originales nunca se tocan: el servidor solo
 recibe fotogramas, miniaturas y texto que le manda indexer.py.
 """
-import base64, io, json, os, re, sqlite3, threading, time, urllib.request, zipfile
+import base64, io, json, os, re, sqlite3, sys, threading, time, urllib.request, zipfile
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import numpy as np
 
 HERE = Path(__file__).parent
-DB = HERE / "rag.sqlite"
+DB = HERE / "datos" / "rag.sqlite"
 NATIV = os.environ.get("NATIV_URL", "http://127.0.0.1:8080")
 MODEL = os.environ.get("EMBED_MODEL", os.path.expanduser("~/modelos/embeddinggemma-2-bf16"))
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", os.path.expanduser("~/modelos")))
@@ -29,6 +29,7 @@ _cache = {"M": None, "rows": None}
 
 # ---------------------------------------------------------------- base de datos
 def conn():
+    DB.parent.mkdir(exist_ok=True)  # en una instalación nueva datos/ no existe (no va en git)
     c = sqlite3.connect(DB, check_same_thread=False)
     c.executescript("""
     CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, device TEXT, path TEXT, name TEXT,
@@ -108,6 +109,12 @@ def matrix():
 def ingest(d):
     kind = d["kind"]
     coll = d.get("collection") or (MEDIA_COLLECTION if kind in ("imagen", "video") else "General")
+    h = (d.get("meta") or {}).get("hash_texto")
+    if h:  # mismo libro ya indexado con otro nombre/ruta → no se duplica
+        r = C.execute("SELECT name FROM files WHERE collection=? AND json_extract(meta,'$.hash_texto')=? "
+                      "AND NOT (device=? AND path=?)", (coll, h, d["device"], d["path"])).fetchone()
+        if r:
+            return {"ok": False, "dup": r[0]}
     if kind == "texto":
         units = d["units"]
         vecs = embed([f"title: {u.get('title') or 'none'} | text: {u['text']}" for u in units]) if units else []
@@ -168,6 +175,9 @@ def fts_query(q):
     for x in re.findall(r"\w+", q.lower()):
         if len(x) < 2 or x in STOP:
             continue
+        if len(x) <= 3:  # siglas (PER, ROE, EV): exactas; con prefijo, «per» traía performance, pérdida…
+            out.append(f'"{x}"')
+            continue
         stem = x[:max(4, len(x) - 2)] if len(x) > 5 else x
         out.append(f'"{stem}"*')
     return " OR ".join(out)
@@ -177,7 +187,10 @@ def name_words(name):
     return Path(name).stem.replace("_", " ").replace("-", " ")
 
 
-def search(q, k=24, kinds=None, colls=None, device=None, mode="hybrid", min_sim=0.0, w=0.5, cats=None):
+PER_FILE = int(os.environ.get("PER_FILE", 3))  # máx. trozos por archivo en los resultados
+
+
+def search(q, k=24, kinds=None, colls=None, device=None, mode="hybrid", min_sim=0.0, w=0.5, cats=None, per_file=None):
     """Devuelve resultados agrupados: 1 por archivo en fotos/vídeos, 1 por unidad en texto.
     mode: hybrid | vector | bm25.  min_sim: umbral de vectores.  w: peso de vectores en la fusión.
     cats: categorías (solo afecta a textos que tienen categoría)."""
@@ -187,7 +200,10 @@ def search(q, k=24, kinds=None, colls=None, device=None, mode="hybrid", min_sim=
     if not keep:
         return []
     rows = [rows[i] for i in keep]
-    sims = M[keep] @ embed([f"task: search result | query: {q}"])[0]
+    if mode == "bm25":  # solo palabras: no hace falta el modelo de embeddings (Nativ/oMLX)
+        sims = np.zeros(len(rows), dtype=np.float32)
+    else:
+        sims = M[keep] @ embed([f"task: search result | query: {q}"])[0]
     best = {}  # clave -> (sim, iid)
     key_of = {}
     for (iid, fid, t, kind, coll, dev, cat), s in zip(rows, sims):
@@ -225,8 +241,22 @@ def search(q, k=24, kinds=None, colls=None, device=None, mode="hybrid", min_sim=
                 score[kk] = score.get(kk, 0) + wt / (60 + r)
         order = sorted(score, key=lambda kk: -score[kk])
 
+    # diversidad: como mucho PER_FILE trozos de un mismo libro/archivo; si no hay bastante variedad, se rellena
+    fid_of = {iid: fid for iid, fid, *_ in rows}
+    per_file = per_file or PER_FILE
+    picked, extra, count = [], [], {}
+    for kk in order:
+        f = fid_of[best[kk][1]]
+        if count.get(f, 0) < per_file:
+            picked.append(kk); count[f] = count.get(f, 0) + 1
+        else:
+            extra.append(kk)
+        if len(picked) >= k:
+            break
+    picked += extra[:k - len(picked)]
+
     bmset, res = set(bm), []
-    for kk in order[:k]:
+    for kk in picked:
         s, iid = best[kk]
         fid, t, text = C.execute("SELECT file_id, t, text FROM items WHERE id=?", (iid,)).fetchone()
         dev, path, name, kd, coll, cat, meta = C.execute(
@@ -281,7 +311,14 @@ def rerank(q, hits):
             scores += mod.score(m, tok, q, [h["text"] for h in hits[i:i + 8]])
     for h, s in zip(hits, scores):
         h["rerank"] = round(1 / (1 + float(np.exp(-s))), 3)
-    return sorted(hits, key=lambda h: -h["rerank"])
+    if os.environ.get("RERANK_FUSION", "1") == "0":  # modo antiguo: el reranker decide solo
+        return sorted(hits, key=lambda h: -h["rerank"])
+    # Fusión RRF: posición en la búsqueda híbrida + posición del reranker. Así un error del reranker (puntúa por
+    # tema, no por respuesta) no puede echar del top una fuente que la búsqueda tenía bien colocada.
+    rr_pos = {id(h): i for i, h in enumerate(sorted(hits, key=lambda h: -h["rerank"]))}
+    for i, h in enumerate(hits):
+        h["fused"] = 1 / (60 + i) + 1 / (60 + rr_pos[id(h)])
+    return sorted(hits, key=lambda h: -h["fused"])
 
 
 def ask(q, model, colls=None, k=6, min_sim=0.55, mode="hybrid", w=0.5, cats=None, rr=True, cand=30):
@@ -308,6 +345,96 @@ def ask(q, model, colls=None, k=6, min_sim=0.55, mode="hybrid", w=0.5, cats=None
 OMLX = os.environ.get("OMLX_URL", "http://127.0.0.1:8000")
 
 
+# ---------------------------------------------------------------- biblioteca (alambique, destilar.py)
+JOB = {"proc": None, "ids": [], "modelo": None, "inicio": None}
+JOB_LOG = HERE / "logs" / "destilar_web.log"
+
+
+def biblioteca(coll="Finanzas"):
+    import destilar
+    C.execute("""CREATE TABLE IF NOT EXISTS destilado(file_id INTEGER, nivel TEXT, orden INTEGER, capitulo TEXT,
+                 texto TEXT, modelo TEXT, citas_ok INTEGER, citas_mal INTEGER, fecha TEXT,
+                 PRIMARY KEY(file_id, nivel, orden))""")
+    libros = []
+    for fid, tit, aut, fmt, n in C.execute(
+            """SELECT f.id, coalesce(json_extract(f.meta,'$.titulo'), f.name), json_extract(f.meta,'$.autor'),
+                      json_extract(f.meta,'$.formato'), COUNT(i.id) FROM files f JOIN items i ON i.file_id=f.id
+               WHERE f.collection=? AND f.kind='texto' AND coalesce(f.category,'') NOT IN ('Glosario','Manual')
+               GROUP BY f.id ORDER BY 2""", (coll,)).fetchall():
+        caps = C.execute("SELECT COUNT(*) FROM destilado WHERE file_id=? AND nivel='cap'", (fid,)).fetchone()[0]
+        lib = C.execute("SELECT modelo, citas_ok, citas_mal, fecha FROM destilado WHERE file_id=? AND nivel='libro'",
+                        (fid,)).fetchone()
+        libros.append({"id": fid, "titulo": tit, "autor": aut, "formato": fmt or "epub", "trozos": n,
+                       "bloques": len(destilar.chapters(C, fid)), "caps_hechos": caps,
+                       "hecho": bool(lib), "modelo": lib[0] if lib else None,
+                       "citas_ok": lib[1] if lib else None, "citas_mal": lib[2] if lib else None,
+                       "fecha": lib[3] if lib else None})
+    running = JOB["proc"] is not None and JOB["proc"].poll() is None
+    log = JOB_LOG.read_text()[-4000:] if JOB_LOG.exists() else ""
+    try:
+        key = (Path.home() / ".omlx_key").read_text().strip()
+        req = urllib.request.Request(OMLX + "/v1/models", headers={"Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            ms = [m["id"] for m in json.load(r)["data"]]
+        ms = [m for m in ms if not re.search(r"embed|rerank|ocr|bge|gliner|xlm|sam3|docling|VL|vl-|d3-|D3-|MarkItDown|"
+                                             r"CNMV|vllm|omni|350M|M3|MiniCPM-V", m, re.I)]
+    except Exception:
+        ms = []
+    return {"libros": libros, "modelos": ms, "por_defecto": "Ornith_1.5_35B_A3B_Abliterated_MLX_4bit",
+            "trabajando": running, "job": {k: JOB[k] for k in ("ids", "modelo", "inicio")}, "log": log}
+
+
+def destilar_start(ids, modelo):
+    import subprocess
+    if JOB["proc"] is not None and JOB["proc"].poll() is None:
+        return {"ok": False, "error": "Ya hay un destilado en marcha; espera a que acabe o páralo."}
+    if not ids:
+        return {"ok": False, "error": "Elige al menos un libro."}
+    log = open(JOB_LOG, "w")
+    JOB.update(proc=subprocess.Popen([sys.executable, "-u", str(HERE / "destilar.py"), "--ids",
+                                      ",".join(map(str, ids)), "--modelo", modelo],
+                                     cwd=HERE, stdout=log, stderr=subprocess.STDOUT),
+               ids=ids, modelo=modelo, inicio=time.strftime("%H:%M"))
+    return {"ok": True}
+
+
+def destilar_stop():
+    if JOB["proc"] is not None and JOB["proc"].poll() is None:
+        JOB["proc"].terminate()
+    return {"ok": True}
+
+
+def glosario(fid=None, coll="Finanzas"):
+    """Diccionario: lista de conceptos (categoría Glosario) o un concepto con su definición y qué dicen tus libros."""
+    if not fid:
+        return [{"id": i, "titulo": tt} for i, tt in C.execute(
+            """SELECT id, coalesce(json_extract(meta,'$.titulo'), name) FROM files
+               WHERE collection=? AND category='Glosario' ORDER BY 2 COLLATE NOCASE""", (coll,))]
+    tit, meta = C.execute("SELECT coalesce(json_extract(meta,'$.titulo'), name), meta FROM files WHERE id=?",
+                          (fid,)).fetchone()
+    texto = "\n\n".join(r[0] for r in C.execute("SELECT text FROM items WHERE file_id=? ORDER BY t", (fid,)))
+    libros = [h for h in search(re.sub(r"\s*\(.*?\)", "", tit) + " " + " ".join(re.findall(r"\((.*?)\)", tit)),
+                                k=40, colls=[coll], per_file=1) if h.get("category") not in ("Glosario", "Manual")][:6]
+    try:
+        ficha = C.execute("SELECT texto, modelo FROM manual WHERE file_id=?", (fid,)).fetchone()
+    except sqlite3.OperationalError:
+        ficha = None
+    return {"titulo": tit, "fuente": json.loads(meta or "{}").get("fuente", ""), "texto": texto, "libros": libros,
+            "ficha": ficha[0] if ficha else None, "modelo": ficha[1] if ficha else None}
+
+
+def destilado(fid):
+    lib = C.execute("SELECT texto, modelo, citas_ok, citas_mal, fecha FROM destilado WHERE file_id=? AND nivel='libro'",
+                    (fid,)).fetchone()
+    caps = C.execute("SELECT capitulo, texto, citas_ok, citas_mal FROM destilado WHERE file_id=? AND nivel='cap' "
+                     "ORDER BY orden", (fid,)).fetchall()
+    tit = C.execute("SELECT coalesce(json_extract(meta,'$.titulo'), name), json_extract(meta,'$.autor') FROM files "
+                    "WHERE id=?", (fid,)).fetchone()
+    return {"titulo": tit[0], "autor": tit[1], "ficha": lib[0] if lib else None, "modelo": lib[1] if lib else None,
+            "citas_ok": lib[2] if lib else None, "citas_mal": lib[3] if lib else None, "fecha": lib[4] if lib else None,
+            "capitulos": [{"capitulo": c, "texto": t, "ok": o, "mal": m} for c, t, o, m in caps]}
+
+
 def llm_target(motor, model):
     """(url, cabeceras, id del modelo). Nativ: ruta completa. oMLX: nombre de carpeta + clave de ~/.omlx_key."""
     if motor == "omlx":
@@ -332,14 +459,15 @@ def cag_units(colls, cats):
 
 
 def ask_stream(out, q, model, colls=None, k=6, min_sim=0.55, mode="hybrid", w=0.5, cats=None, rr=True, cand=30,
-               metodo="rag", max_chars=120000, motor="nativ", think=True, history=None):
+               metodo="rag", max_chars=120000, motor="nativ", think=True, history=None, per_file=None, effort=None):
     """Igual que ask(), pero va escribiendo líneas JSON: sources, luego trozos (r = razonamiento, c = texto), done."""
     t0 = time.time()
     emit = lambda o: (out.write((json.dumps(o, ensure_ascii=False) + "\n").encode()), out.flush())
     if metodo == "cagtop":
         # Búsqueda (híbrida + reranker) y las N mejores al contexto, ordenadas por nombre: si la siguiente
         # pregunta trae las mismas unidades, el prefijo es idéntico y el motor reutiliza la caché.
-        hits = search(q, k=max(cand, k), kinds={"texto"}, colls=colls, mode=mode, min_sim=min_sim, w=w, cats=cats)
+        hits = search(q, k=max(cand, k), kinds={"texto"}, colls=colls, mode=mode, min_sim=min_sim, w=w, cats=cats,
+                      per_file=per_file)
         if rr and hits:
             hits = rerank(q, hits)
         hits = sorted(hits[:cand], key=lambda h: (h["name"], h.get("part") or 0))
@@ -354,7 +482,7 @@ def ask_stream(out, q, model, colls=None, k=6, min_sim=0.55, mode="hybrid", w=0.
             return emit({"type": "done", "secs": 0, "model": None})
     else:  # rag y kag
         hits = search(q, k=max(cand, k) if rr else k, kinds={"texto"}, colls=colls, mode=mode, min_sim=min_sim,
-                      w=w, cats=cats)
+                      w=w, cats=cats, per_file=per_file)
         if rr and hits:
             hits = rerank(q, hits)[:k]
     facts = []
@@ -397,6 +525,8 @@ def ask_stream(out, q, model, colls=None, k=6, min_sim=0.55, mode="hybrid", w=0.
     body = {"model": mid, "messages": msgs, "max_tokens": 4000, "temperature": 0.2, "stream": True}
     if not think:
         body["chat_template_kwargs"] = {"enable_thinking": False}
+    elif effort:  # low | medium | high: campo estándar que entienden oMLX y Nativ
+        body["reasoning_effort"] = effort
     req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), hdr)
     with urllib.request.urlopen(req, timeout=900) as r:
         for line in r:
@@ -464,6 +594,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        if ctype.startswith(("text/html", "application/json")):  # que el navegador no enseñe versiones viejas
+            self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
 
@@ -479,10 +611,35 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/search":
                 return self.send(200, search(qs.get("q", ""), int(qs.get("k", 24)), lst("kinds"), lst("colls"),
                                              qs.get("device") or None, qs.get("mode", "hybrid"),
-                                             float(qs.get("min_sim", 0)), float(qs.get("w", 0.5)), lst("cats")))
+                                             float(qs.get("min_sim", 0)), float(qs.get("w", 0.5)), lst("cats"),
+                                             int(qs.get("per_file") or 0) or None))
             if u.path.startswith("/api/thumb/"):
                 r = C.execute("SELECT thumb FROM items WHERE id=?", (int(u.path.rsplit("/", 1)[1]),)).fetchone()
                 return self.send(200, r[0], "image/jpeg") if r and r[0] else self.send(404, {"error": "no"})
+            if u.path == "/biblioteca":
+                return self.send(200, (HERE / "biblioteca.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/api/biblioteca":
+                with LOCK:
+                    return self.send(200, biblioteca(qs.get("coll", "Finanzas")))
+            if u.path == "/diccionario":
+                return self.send(200, (HERE / "diccionario.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/api/glosario":
+                with LOCK:
+                    return self.send(200, glosario(int(qs.get("id", 0)) or None))
+            if u.path == "/api/destilado":
+                with LOCK:
+                    return self.send(200, destilado(int(qs.get("id", 0))))
+            if u.path == "/grafo":
+                return self.send(200, (HERE / "grafo.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/api/grafo":
+                import entidades
+                with LOCK:
+                    return self.send(200, entidades.grafo(C, qs.get("coll", "Finanzas")))
+            if u.path == "/api/entidad":
+                import entidades
+                with LOCK:
+                    f = entidades.ficha_web(C, qs.get("nombre", ""), qs.get("coll", "Finanzas"))
+                return self.send(200, f) if f else self.send(404, {"error": "no existe"})
             if u.path == "/api/known":
                 rows = C.execute("SELECT path, mtime FROM files WHERE device=?", (qs.get("device"),)).fetchall()
                 return self.send(200, dict(rows))
@@ -506,6 +663,11 @@ class H(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.path == "/api/ingest":
                 return self.send(200, ingest(d))
+            if self.path == "/api/destilar":
+                return self.send(200, destilar_start([int(x) for x in d.get("ids", [])],
+                                                     d.get("modelo") or "Ornith_1.5_35B_A3B_Abliterated_MLX_4bit"))
+            if self.path == "/api/destilar_parar":
+                return self.send(200, destilar_stop())
             if self.path == "/api/ask_stream":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
@@ -514,8 +676,9 @@ class H(BaseHTTPRequestHandler):
                 try:
                     ask_stream(self.wfile, d["q"], d["model"], set(d.get("colls") or []) or None, int(d.get("k", 6)),
                                float(d.get("min_sim", 0.55)), d.get("mode", "hybrid"), float(d.get("w", 0.5)),
-                               set(d.get("cats") or []) or None, bool(d.get("rerank", True)), int(d.get("cand", 30)),
-                               d.get("metodo", "rag"), int(d.get("max_chars", 120000)), d.get("motor", "nativ"), bool(d.get("think", True)), d.get("history"))
+                               set(d.get("cats") or []) or None, bool(d.get("rerank", False)), int(d.get("cand", 30)),
+                               d.get("metodo", "rag"), int(d.get("max_chars", 120000)), d.get("motor", "nativ"), bool(d.get("think", True)), d.get("history"),
+                               int(d.get("per_file") or 0) or None, d.get("effort") or None)
                 except Exception as e:
                     self.wfile.write((json.dumps({"type": "error", "t": str(e)}) + "\n").encode())
                 return
@@ -524,7 +687,7 @@ class H(BaseHTTPRequestHandler):
                                           int(d.get("k", 6)), float(d.get("min_sim", 0.55)),
                                           d.get("mode", "hybrid"), float(d.get("w", 0.5)),
                                           set(d.get("cats") or []) or None,
-                                          bool(d.get("rerank", True)), int(d.get("cand", 30))))
+                                          bool(d.get("rerank", False)), int(d.get("cand", 30))))
             self.send(404, {"error": "not found"})
         except Exception as e:
             self.send(500, {"error": str(e)})

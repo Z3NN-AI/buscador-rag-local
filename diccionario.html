@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diccionario de finanzas</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd; --accent:#3a6df0; --src:#f0efe9; --mark:#fff1a8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --fg:#ecece8; --muted:#9a9a93; --line:#30302d; --accent:#7c9dff; --src:#252522; --mark:#5a4e10; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header a { color:var(--accent); text-decoration:none; font-weight:600; }
+  h1 { font-size:18px; margin:0; }
+  .wrap { display:grid; grid-template-columns:300px minmax(0,1fr); gap:20px; padding:16px 20px; }
+  @media (max-width:800px) { .wrap { grid-template-columns:1fr; } #lista { max-height:240px; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  input { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--fg); font-size:15px; }
+  #lista { margin-top:10px; max-height:calc(100vh - 170px); overflow:auto; }
+  .letra { font-weight:700; color:var(--muted); font-size:12px; margin:10px 0 2px; }
+  .c { padding:4px 8px; border-radius:7px; cursor:pointer; font-size:14px; }
+  .c:hover, .c.on { background:var(--src); color:var(--accent); }
+  .muted { color:var(--muted); font-size:12px; }
+  #def h1 { font-size:22px; margin:0 0 4px; } #def h2 { font-size:16px; margin:18px 0 6px; } #def h3, #def h4 { font-size:14px; margin:12px 0 4px; }
+  #def p { margin:6px 0; }
+  .libro { background:var(--src); border-radius:10px; padding:10px 12px; margin:8px 0; font-size:14px; }
+  .libro b { display:block; font-size:13px; margin-bottom:4px; }
+  details > summary { cursor:pointer; color:var(--accent); font-size:14px; margin-top:8px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header><a href="/">← Buscador</a><h1>📖 Diccionario de finanzas</h1>
+  <span class="muted">Definición (Wikipedia, CC BY-SA) + qué dicen tus libros de cada concepto.</span></header>
+<div class="wrap">
+  <div class="card"><input id="q" placeholder="Filtrar conceptos…" autocomplete="off"><div id="lista"></div></div>
+  <div class="card" id="def"><p class="muted">Elige un concepto.</p></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fold = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+let todos = [], actual = null;
+
+function md(t) {
+  return String(t || '').replace(/^\[[^\]]*\]\s*/gm, '').replace(/^---[\s\S]*?---\s*/, '').split(/\n{2,}/).map(b => {
+    const h = b.match(/^(#{1,4})\s+(.*)/);
+    return h ? `<h${Math.min(h[1].length + 1, 4)}>${esc(h[2])}</h${Math.min(h[1].length + 1, 4)}>` : `<p>${esc(b).replace(/\n/g, '<br>')}</p>`;
+  }).join('');
+}
+
+function pinta() {
+  const f = fold($('#q').value.trim());
+  let html = '', letra = '';
+  for (const c of todos.filter(c => !f || fold(c.titulo).includes(f))) {
+    const L = fold(c.titulo)[0].toUpperCase();
+    if (L !== letra) { html += `<div class="letra">${esc(L)}</div>`; letra = L; }
+    html += `<div class="c ${c.id === actual ? 'on' : ''}" data-id="${c.id}">${esc(c.titulo)}</div>`;
+  }
+  $('#lista').innerHTML = html || '<p class="muted">Nada.</p>';
+  document.querySelectorAll('#lista .c').forEach(d => d.onclick = () => abre(+d.dataset.id));
+}
+
+function ficha(t) {
+  return String(t).split(/\n{2,}/).map(b => '<p>' + esc(b).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>')
+    .replace(/✓/g, '<span style="color:#2f9e6e">✓</span>').replace(/⚠ cita no encontrada/g, '<span style="color:#c77a12">⚠ cita no encontrada</span>') + '</p>').join('');
+}
+
+async function abre(id) {
+  actual = id; pinta(); location.hash = id;
+  $('#def').innerHTML = '<p class="muted">Cargando…</p>';
+  const g = await fetch('/api/glosario?id=' + id).then(r => r.json());
+  const fuentes = g.fuente.split(' ; ').filter(Boolean).map(u => `<a href="${esc(u)}" target="_blank">${esc(decodeURIComponent(u.split('/wiki/')[1] || u))}</a>`).join(' · ');
+  $('#def').innerHTML = `<h1>${esc(g.titulo)}</h1><div class="muted">Fuente: ${fuentes}</div>
+    ${g.ficha ? `<h2>📘 Ficha del manual</h2><div class="muted">Redactada por ${esc(g.modelo)} · citas ✓ comprobadas en el libro, ⚠ no encontradas</div>${ficha(g.ficha)}` : ''}
+    <h2>📚 Fragmentos de tus libros</h2>
+    ${g.libros.length ? g.libros.map(l => `<div class="libro"><b>${esc(l.title || l.name)}</b>${esc((l.text || '').replace(/^\[[^\]]*\]\s*/, '').slice(0, 450))}…</div>`).join('')
+                      : '<p class="muted">Tus libros no lo tratan (o no lo encuentro).</p>'}
+    <h2>Definición completa (Wikipedia)</h2>${md(g.texto)}`;
+}
+
+fetch('/api/glosario').then(r => r.json()).then(l => {
+  todos = l; pinta();
+  if (location.hash) abre(+location.hash.slice(1));
+});
+$('#q').oninput = pinta;
+</script>
+</body>
+</html>
