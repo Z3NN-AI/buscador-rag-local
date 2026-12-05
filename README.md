@@ -58,7 +58,7 @@ reescribe; los números del LLM se comprueban contra el original).
 
 ## Siri
 
-Con [SIri-RAG](https://github.com/Z3NN-AI/SIri-RAG) puedes preguntarle a Siri por lo que tienes indexado (app **archivoSiri**) y chatear desde una app de Mac con los mismos controles que esta web, incluido el esfuerzo de razonamiento (`effort` en `/api/ask_stream`, que llega al modelo como `reasoning_effort`).
+Con [RagBase](https://github.com/Z3NN-AI/RagBase) puedes preguntarle a Siri por lo que tienes indexado (con el nombre que tú elijas para la app) y chatear desde una app de Mac con los mismos controles que esta web, incluido el esfuerzo de razonamiento (`effort` en `/api/ask_stream`, que llega al modelo como `reasoning_effort`).
 
 ## Arranque automático (macOS)
 
